@@ -2,12 +2,16 @@
 
 - **Autostart del escritorio** (`~/.config/autostart` y `/etc/xdg/autostart`): los
   programas que abre el escritorio al iniciar sesión, en archivos `.desktop`.
-- **systemd**, el que arranca casi todo hoy: servicios y temporizadores, tuyos
+- **systemd**, el que arranca casi todo hoy: servicios, temporizadores y lo que se pone en
+  marcha al cambiar un archivo (`.path`) o al conectarse alguien (`.socket`), tuyos
   (`--user`) y del sistema, habilitados (`enabled`).
 - **Al abrir la terminal / la sesión**: `~/.bashrc`, `~/.profile`, `~/.zshrc`,
   `/etc/profile.d`… (solo se mira si lanzan algo, no se interpretan).
 - **cron**: las tareas programadas, las tuyas y las del sistema, incluidas las de
   `@reboot` (al arrancar), y las carpetas `/etc/cron.{hourly,daily,weekly,monthly}`.
+- **Donde casi nadie mira**: `/etc/ld.so.preload` (una librería que se mete en todos los
+  programas), las reglas de udev que lanzan algo al conectar un aparato y los scripts que
+  ejecuta NetworkManager al cambiar de red.
 - **Lo antiguo**: `/etc/rc.local` (órdenes al final del arranque).
 
 Lee archivos y pregunta a `systemctl`, y al gestor de paquetes (dpkg, rpm o pacman) de qué
@@ -132,9 +136,12 @@ def _systemd_enabled(output: str) -> list[tuple[str, str]]:
         if len(parts) >= 2 and parts[1] in ("enabled", "static-enabled") and "." in parts[0]:
             unit = parts[0]
             kind = unit.rsplit(".", 1)[1]
-            if kind in ("service", "timer"):
+            if kind in ("service", "timer", "path", "socket"):
                 found.append((unit, kind))
     return found
+
+
+PROPERTIES = "--property=Description,ExecStart,FragmentPath,Names,Triggers,DropInPaths"
 
 
 def describe_units(entries: list[Entry], user: bool) -> None:
@@ -147,17 +154,22 @@ def describe_units(entries: list[Entry], user: bool) -> None:
             "show",
             entry.location,
             "--no-pager",
-            "--property=Description,ExecStart,FragmentPath,Names,Triggers",
+            PROPERTIES,
         ]
         if user:
             base.insert(1, "--user")
         info = _show(_run(base))
         entry.description = info.get("Description", "")
         exec_start = info.get("ExecStart", "")
-        if not exec_start and entry.location.endswith(".timer") and (service := info.get("Triggers", "").split()):
-            # Un temporizador no ejecuta nada: lanza un servicio, y lo que importa es qué hace ese.
+        if (
+            not exec_start
+            and entry.location.endswith((".timer", ".path", ".socket"))
+            and (service := info.get("Triggers", "").split())
+        ):
+            # Un temporizador (o un .path, o un .socket) no ejecuta nada: lanza un servicio, y lo que
+            # importa es qué hace ese.
             again = [c if c != entry.location else service[0] for c in base]
-            again[again.index("--property=Description,ExecStart,FragmentPath,Names,Triggers")] = "--property=ExecStart"
+            again[again.index(PROPERTIES)] = "--property=ExecStart"
             exec_start = _show(_run(again)).get("ExecStart", "")
         m = re.search(r"argv\[\]=([^;]+)", exec_start) or re.search(r"path=(\S+)", exec_start)
         if m:
@@ -165,6 +177,10 @@ def describe_units(entries: list[Entry], user: bool) -> None:
             target = _target(entry.command)
             entry.path, entry.args = target.file, target.args
         entry.extra["fragment"] = info.get("FragmentPath", "")
+        # Un trozo añadido a mano puede cambiar lo que hace un servicio que viene en un paquete.
+        entry.extra["dropins"] = [
+            p for p in info.get("DropInPaths", "").split() if p.startswith(("/etc/", "/home/", "/root/"))
+        ]
 
 
 def _show(output: str) -> dict:
@@ -330,6 +346,99 @@ def rc_local_entries(text: str, source: str = "/etc/rc.local") -> list[Entry]:
     return entries
 
 
+def preload_entries(text: str, source: str = "/etc/ld.so.preload") -> list[Entry]:
+    """/etc/ld.so.preload: librerías que el sistema mete en todos los programas que se abren.
+
+    Casi ningún equipo tiene este archivo. Es el sitio preferido de los rootkits de usuario:
+    desde ahí esconden sus archivos y procesos a `ls`, a `ps` y a cualquiera.
+    """
+    entries = []
+    for i, word in enumerate(re.sub(r"#.*", "", text).replace(":", " ").split()):
+        entries.append(
+            Entry(
+                id=f"linux:preload:{i}",
+                name=Path(word).name,
+                when=AT_BOOT,
+                where="Dentro de todos los programas (ld.so.preload)",
+                location=source,
+                command=word,
+                path=word,
+                scope="sistema",
+                extra={
+                    "unusual": "Se mete en todos los programas que se abren. Casi ningún equipo usa esto, y es "
+                    "como se esconden muchos rootkits."
+                },
+                hint=f"Está en {source}. Si no lo pusiste tú, apunta la ruta y pide ayuda antes de borrarlo.",
+            )
+        )
+    return entries
+
+
+# RUN+="programa": lo que lanza la regla. RUN{builtin} es de udev mismo, no un programa.
+_UDEV_RUN = re.compile(r'\b(?:RUN(?:\{program\})?\s*\+?:?=|PROGRAM\s*={1,2})\s*"((?:[^"\\]|\\.)+)"')
+
+
+def udev_entries(files: dict[str, str]) -> list[Entry]:
+    """Las reglas de udev que ejecutan algo al conectar un aparato. files: {ruta: contenido}."""
+    entries = []
+    for path, text in files.items():
+        seen = set()
+        for line in text.replace("\\\n", " ").splitlines():
+            if line.lstrip().startswith("#"):
+                continue
+            for command in _UDEV_RUN.findall(line):
+                target = _target(command)
+                # un archivo puede llamar al mismo programa en cientos de reglas: con una vale
+                program = target.file or command
+                # (el ayudante de snap sale en las reglas de cada aplicación snap: no arranca nada)
+                if program in seen or program.endswith("/snap-device-helper"):
+                    continue
+                seen.add(program)
+                entries.append(
+                    Entry(
+                        id=f"linux:udev:{Path(path).name}:{Path(program).name}",
+                        name=Path(program).name,
+                        when=AT_BOOT,
+                        where=f"Al conectar un aparato (udev, {Path(path).name})",
+                        location=path,
+                        command=command,
+                        path=target.file,
+                        args=target.args,
+                        scope="sistema",
+                        trigger="al detectar un aparato",
+                        hint=f"Es una regla de {path}. Para quitarla: bórrala como administrador.",
+                    )
+                )
+    return entries
+
+
+def dispatcher_entries(folder: Path) -> list[Entry]:
+    """Los scripts que ejecuta NetworkManager, como root, cada vez que cambia la red."""
+    entries = []
+    for sub in ("", "pre-up.d", "pre-down.d", "no-wait.d"):
+        place = folder / sub if sub else folder
+        try:
+            scripts = sorted(p for p in place.iterdir() if p.is_file() and os.access(p, os.X_OK))
+        except OSError:
+            continue
+        for path in scripts:
+            entries.append(
+                Entry(
+                    id=f"linux:dispatcher:{sub or 'base'}:{path.name}",
+                    name=path.name,
+                    when=AT_BOOT,
+                    where="Al cambiar de red (NetworkManager)",
+                    location=str(path),
+                    command=str(path),
+                    path=str(path),
+                    scope="sistema",
+                    trigger="al conectarse o desconectarse",
+                    hint=f"Es un script de {path}. Míralo antes de tocarlo.",
+                )
+            )
+    return entries
+
+
 # shell
 
 _SHELL_FILES = [
@@ -411,11 +520,13 @@ def mark_missing(entries, exists=os.path.exists) -> None:
 _GENERIC = re.compile(
     r"^(sh|bash|dash|zsh|ksh|fish|csh|tcsh|busybox|env|python[0-9.]*|perl[0-9.]*|ruby[0-9.]*|node(js)?|"
     r"php[0-9.]*|lua[0-9.]*|java|curl|wget|nc|ncat|netcat|socat|ssh|xdg-open|gio|true|false|sleep|"
-    r"systemctl|flatpak|snap|run-parts)$"
+    r"systemctl|flatpak|snap|run-parts|chmod|chown|cp|mv|rm|ln|mkdir|touch|cat|tee|echo|printf|dd|install|"
+    r"base64|openssl|setsid|nohup|timeout|nice|ionice|logger|su|sudo|runuser|pkexec)$"
 )
 # Sitios cuyo archivo es de una sola cosa: si el archivo es de un paquete, lo que arranca
 # también. (/etc/crontab, rc.local o el .profile, en cambio, los edita cualquiera a mano.)
-_OWN_FILE = ("linux:systemd:", "linux:autostart:", "linux:runparts:", "linux:cron:/etc/cron.d/")
+_OWN_FILE = ("linux:systemd:", "linux:autostart:", "linux:runparts:", "linux:cron:/etc/cron.d/", "linux:udev:",
+             "linux:dispatcher:")  # fmt: skip
 
 
 def path_variants(path: str) -> list[str]:
@@ -598,6 +709,13 @@ def scan() -> list[Entry]:  # pragma: no cover - usa el sistema de verdad
     for name in ("/etc/rc.local",):
         if Path(name).is_file():
             entries += rc_local_entries(_read(Path(name)), name)
+
+    preload = Path("/etc/ld.so.preload")
+    if preload.is_file():
+        entries += preload_entries(_read(preload))
+    rules = Path("/etc/udev/rules.d")  # las de /usr/lib/udev son todas de paquetes
+    entries += udev_entries({str(p): _read(p) for p in sorted(rules.glob("*.rules"))} if rules.is_dir() else {})
+    entries += dispatcher_entries(Path("/etc/NetworkManager/dispatcher.d"))
 
     shell = {}
     for rel, _when in _SHELL_FILES:

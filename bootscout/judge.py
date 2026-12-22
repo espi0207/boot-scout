@@ -213,7 +213,7 @@ def judge(entry: Entry) -> Entry:
             if entry.extra.get("package_of") == "definición" and not _store_app(entry):
                 reasons.append(f"Lo instala {_package_label(entry)}.")
             else:
-                reasons.append(f"Abre un programa de {_package_label(entry)}.")
+                reasons.append(f"Abre un programa de {_package_label(entry)}.".replace(" de el ", " del "))
         elif entry.signature == "sin firma":
             entry.verdict = CHECK
             reasons.append("No lo conozco y no lleva firma digital, así que no se sabe de quién es.")
@@ -235,6 +235,8 @@ def judge(entry: Entry) -> Entry:
     if entry.path and TEMP_DIRS.search(entry.path):
         entry.verdict = CHECK
         reasons.append("Está en una carpeta temporal, y ahí no se instalan los programas.")
+    if dropins := entry.extra.get("dropins"):
+        reasons.append(f"Tiene cambios hechos a mano en este equipo ({', '.join(dropins[:2])}).")
     if flags := red_flags(entry):
         entry.verdict = CHECK
         # Delante: es lo que hace que salga en «Revísalo», y el resumen enseña el primer motivo.
