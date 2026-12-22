@@ -100,7 +100,8 @@ arrancar solo, y el malware se esconde justo en los menos conocidos.
 | Dónde | Qué es |
 |---|---|
 | **Autostart del escritorio** | `~/.config/autostart` y `/etc/xdg/autostart` (archivos `.desktop`). |
-| **systemd** | Servicios y temporizadores habilitados, tuyos (`--user`) y del sistema, con su descripción y lo que ejecutan. |
+| **systemd** | Servicios, temporizadores, `.path` y `.socket` habilitados, tuyos (`--user`) y del sistema, con su descripción, lo que ejecutan y los cambios que se les hayan hecho a mano (`.d/*.conf`). |
+| **Donde casi nadie mira** | `/etc/ld.so.preload` (la librería que se mete en todos los programas: el sitio preferido de los rootkits), las reglas de udev que lanzan algo al conectar un aparato y los scripts que ejecuta NetworkManager al cambiar de red. |
 | **cron** | El tuyo, `/etc/crontab`, `/etc/cron.d` y las carpetas `cron.{hourly,daily,weekly,monthly}`, incluidas las tareas `@reboot`. |
 | **rc.local** y **perfiles de shell** | `/etc/rc.local` y las líneas de `~/.bashrc`, `~/.profile`, `/etc/profile.d`… que lancen algo en segundo plano. |
 
