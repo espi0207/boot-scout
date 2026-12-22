@@ -1,5 +1,9 @@
 """Repaso del 23 de diciembre: sitios de Linux que no se miraban."""
 
+import sys
+
+import pytest
+
 from bootscout import scan_linux
 from bootscout.entry import CHECK
 from bootscout.judge import judge
@@ -66,6 +70,7 @@ def test_a_basic_tool_does_not_vouch_for_the_rule():
     assert scan_linux.owner_candidates(entry) == [("/etc/udev/rules.d/9.rules", "definición")]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows no tiene permiso de ejecución")
 def test_networkmanager_scripts(tmp_path):
     (tmp_path / "pre-up.d").mkdir()
     for name, mode in (("10-cosa", 0o755), ("leeme", 0o644), ("pre-up.d/20-otra", 0o755)):
