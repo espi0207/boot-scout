@@ -233,7 +233,7 @@ _CRON_SPECIAL = {
 _SHELL_FILES = ["~/.zprofile", "~/.zshrc", "~/.bash_profile", "~/.bashrc", "~/.profile"]
 
 
-def scan() -> list[Entry]:  # pragma: no cover - usa el sistema de verdad
+def scan(unseen: list[str]) -> list[Entry]:  # pragma: no cover - usa el sistema de verdad
     from . import scan_linux  # reutiliza cron y perfiles de shell, idénticos
 
     entries: list[Entry] = []
@@ -248,6 +248,7 @@ def scan() -> list[Entry]:  # pragma: no cover - usa el sistema de verdad
     entries += parse_login_items(_run(["sfltool", "dumpbtm"]))
 
     entries += scan_linux.parse_crontab(_run(["crontab", "-l"]), "tu usuario", "usuario")
+    entries += scan_linux.scan_user_crontabs(unseen)
     shell = {}
     for rel in _SHELL_FILES:
         path = Path(rel.replace("~", str(Path.home())))

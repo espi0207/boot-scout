@@ -21,9 +21,11 @@ paquete viene cada cosa; no arranca ni para nada.
 from __future__ import annotations
 
 import configparser
+import getpass
 import os
 import re
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path
 
 from . import cmdline
@@ -245,6 +247,47 @@ def parse_crontab(text: str, source: str, scope: str, with_user: bool = False) -
                 trigger="al arrancar" if when == AT_BOOT else _cron_human(schedule),
             )
         )
+    return entries
+
+
+# Donde guarda cron las tareas de cada usuario: Debian y Ubuntu, Fedora y Arch, macOS.
+CRON_SPOOLS = (Path("/var/spool/cron/crontabs"), Path("/var/spool/cron"), Path("/usr/lib/cron/tabs"))
+
+
+def user_crontabs(folders: Iterable[Path], me: str) -> tuple[list[Entry], list[str]]:
+    """Las tareas de cron de los demás usuarios, y de quién son las que no se han podido leer.
+
+    Solo root puede leerlas, y por eso son un buen escondite: `crontab -l` enseña las tuyas y nada más.
+    """
+    entries: list[Entry] = []
+    closed: list[str] = []
+    for folder in folders:
+        try:
+            files = sorted(p for p in folder.iterdir() if os.path.isfile(p) and p.name != me)
+        except PermissionError:
+            closed.append("root y otros usuarios")
+            continue
+        except OSError:  # no existe: aquí no hay cron, o las guarda en otra de las carpetas
+            continue
+        for path in files:
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                closed.append(path.name)
+                continue
+            entries += parse_crontab(text, f"crontab de {path.name}", "sistema")
+    return entries, closed
+
+
+def scan_user_crontabs(unseen: list[str]) -> list[Entry]:  # pragma: no cover - usa el sistema de verdad
+    try:
+        me = getpass.getuser()
+    except (OSError, KeyError):  # un usuario sin nombre, como en algunos contenedores
+        me = ""
+    entries, closed = user_crontabs(CRON_SPOOLS, me)
+    if closed:
+        names = ", ".join(dict.fromkeys(closed))
+        unseen.append(f"las tareas de cron de {names} (las de root se ven con «sudo crontab -l»)")
     return entries
 
 
@@ -674,7 +717,7 @@ def find_packages(entries) -> None:  # pragma: no cover - pregunta al sistema de
     attach_packages(entries, owners, info)
 
 
-def scan() -> list[Entry]:  # pragma: no cover - usa el sistema de verdad
+def scan(unseen: list[str]) -> list[Entry]:  # pragma: no cover - usa el sistema de verdad
     home = Path.home()
     config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
     entries: list[Entry] = []
@@ -695,6 +738,7 @@ def scan() -> list[Entry]:  # pragma: no cover - usa el sistema de verdad
         entries += units
 
     entries += parse_crontab(_run(["crontab", "-l"]), "tu usuario", "usuario")
+    entries += scan_user_crontabs(unseen)
     for name in ("/etc/crontab",):
         if Path(name).is_file():
             entries += parse_crontab(_read(Path(name)), name, "sistema", with_user=True)

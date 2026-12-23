@@ -102,7 +102,7 @@ arrancar solo, y el malware se esconde justo en los menos conocidos.
 | **Autostart del escritorio** | `~/.config/autostart` y `/etc/xdg/autostart` (archivos `.desktop`). |
 | **systemd** | Servicios, temporizadores, `.path` y `.socket` habilitados, tuyos (`--user`) y del sistema, con su descripción, lo que ejecutan y los cambios que se les hayan hecho a mano (`.d/*.conf`). |
 | **Donde casi nadie mira** | `/etc/ld.so.preload` (la librería que se mete en todos los programas: el sitio preferido de los rootkits), las reglas de udev que lanzan algo al conectar un aparato y los scripts que ejecuta NetworkManager al cambiar de red. |
-| **cron** | El tuyo, `/etc/crontab`, `/etc/cron.d` y las carpetas `cron.{hourly,daily,weekly,monthly}`, incluidas las tareas `@reboot`. |
+| **cron** | El tuyo, `/etc/crontab`, `/etc/cron.d` y las carpetas `cron.{hourly,daily,weekly,monthly}`, incluidas las tareas `@reboot`. Las de root y otros usuarios solo las puede leer root: sin permiso, lo dice en vez de callárselo. |
 | **rc.local** y **perfiles de shell** | `/etc/rc.local` y las líneas de `~/.bashrc`, `~/.profile`, `/etc/profile.d`… que lancen algo en segundo plano. |
 
 De cada cosa, boot-scout averigua qué archivo se ejecuta **de verdad** (si es un

@@ -54,6 +54,11 @@ def summary(result: Result) -> str:
     return ", ".join(parts)
 
 
+def unseen_text(result: Result) -> str:
+    """Lo que se ha quedado sin mirar. Hay que decirlo: si no, parece que no había nada."""
+    return f"Sin permiso para mirar {'; ni '.join(result.unseen)}." if result.unseen else ""
+
+
 def group_by(result: Result, axis: str) -> list[tuple[str, list[Entry]]]:
     """Agrupa las entradas por un eje: «verdict», «when» o «kind». El orden de los grupos
     es el natural de cada eje."""

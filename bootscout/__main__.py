@@ -106,6 +106,8 @@ def print_result(result: Result, args) -> None:
         print("\n" + paint("Antes arrancaba y ya no:", "bold"))
         for g in result.gone[:8]:
             print(f"  {clean(g.get('name', '?'))} ({g.get('where', '')}) — visto {ago(g.get('last_seen', ''))}")
+    if result.unseen:
+        print("\n" + paint(report.unseen_text(result), "yellow"))
 
 
 def run_scan(args) -> int:
@@ -147,6 +149,7 @@ def _filter(result: Result, args) -> Result:
         first_scan=result.first_scan,
         entries=entries,
         gone=result.gone,
+        unseen=result.unseen,
     )
     return filtered
 
