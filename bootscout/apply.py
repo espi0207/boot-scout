@@ -24,7 +24,7 @@ from pathlib import Path
 
 from .entry import Entry
 from .history import data_dir
-from .scan_windows import DISABLED_DIR
+from .scan_windows import APPROVED_KEYS, DISABLED_DIR
 
 LOG = "cambios.json"
 
@@ -120,29 +120,42 @@ def _launchctl(label: str, enabled: bool) -> None:  # pragma: no cover - usa lau
 # Windows
 
 
-def _windows(toggle: dict, enabled: bool) -> None:  # pragma: no cover - usa winreg
+def _windows(toggle: dict, enabled: bool) -> None:
+    if toggle["kind"] == "run":
+        hive, key = toggle["key"].split("\\", 1)  # ...\StartupApproved\Run
+        _approve(hive, key, toggle["name"], enabled)
+        return
+    shortcut = Path(toggle["file"])
+    key = APPROVED_KEYS[("HKCU", True)]
+    for name in _empty_old_folder(shortcut.parent):
+        _approve("HKCU", key, name, False)
+    _approve("HKCU", key, shortcut.name, enabled)
+
+
+def _approve(hive: str, key: str, name: str, enabled: bool) -> None:
+    """Apunta en StartupApproved si algo está activado, como el Administrador de tareas."""
     import winreg
 
-    if toggle["kind"] == "run":
-        key_path = toggle["key"]  # ...\StartupApproved\Run
-        name = toggle["name"]
-        hive = getattr(winreg, {"HKCU": "HKEY_CURRENT_USER", "HKLM": "HKEY_LOCAL_MACHINE"}[toggle["hive"]])
-        value = b"\x02" + b"\x00" * 11 if enabled else b"\x03" + b"\x00" * 11
-        sub = key_path.split("\\", 1)[1]
-        with winreg.CreateKey(hive, sub) as key:
-            winreg.SetValueEx(key, name, 0, winreg.REG_BINARY, value)
-    elif toggle["kind"] == "startup-file":
-        # Mover el acceso directo a una subcarpeta «Desactivados» (y traerlo de vuelta).
-        src = Path(toggle["file"])
-        disabled_dir = src.parent / DISABLED_DIR
-        if enabled:
-            back = src.parent / src.name
-            moved = disabled_dir / src.name
-            if moved.exists():
-                moved.replace(back)
-        else:
-            disabled_dir.mkdir(exist_ok=True)
-            src.replace(disabled_dir / src.name)
+    root = {"HKCU": winreg.HKEY_CURRENT_USER, "HKLM": winreg.HKEY_LOCAL_MACHINE}[hive]
+    with winreg.CreateKey(root, key) as handle:
+        winreg.SetValueEx(handle, name, 0, winreg.REG_BINARY, (b"\x02" if enabled else b"\x03") + b"\x00" * 11)
+
+
+def _empty_old_folder(startup: Path) -> list[str]:
+    """Hasta la 1.1.0, desactivar movía el acceso directo a una subcarpeta de Inicio, y Windows
+    abría esa carpeta en cada arranque. Devuelve a su sitio lo que quede en ella y la quita.
+    Si el programa ya había vuelto a crear el suyo, ese no se pisa y la copia vieja se queda."""
+    old = startup / DISABLED_DIR
+    if not old.is_dir():
+        return []
+    back = []
+    for file in sorted(old.iterdir()):
+        if not (startup / file.name).exists():
+            file.rename(startup / file.name)
+            back.append(file.name)
+    if not any(old.iterdir()):
+        old.rmdir()
+    return back
 
 
 # Registro de cambios (para deshacer)
