@@ -82,7 +82,7 @@ def test_desactivar_y_deshacer_de_verdad(tmp_path, monkeypatch, capsys):
     def fake_scan():
         return scan_linux.autostart_entries({"usuario": [autostart]})
 
-    monkeypatch.setattr(cli.scan, "_raw_scan", lambda system: fake_scan())
+    monkeypatch.setattr(cli.scan, "_raw_scan", lambda system, unseen: fake_scan())
     monkeypatch.setattr(cli.scan, "current_system", lambda: "Linux")
 
     assert cli.main(["--desactivar", "Discord"]) == 0
@@ -101,7 +101,9 @@ def test_ambiguous_name_is_not_toggled_at_random(tmp_path, monkeypatch, capsys):
 
     from bootscout import scan_linux
 
-    monkeypatch.setattr(cli.scan, "_raw_scan", lambda system: scan_linux.autostart_entries({"usuario": [autostart]}))
+    monkeypatch.setattr(
+        cli.scan, "_raw_scan", lambda system, unseen: scan_linux.autostart_entries({"usuario": [autostart]})
+    )
     monkeypatch.setattr(cli.scan, "current_system", lambda: "Linux")
     assert cli.main(["--desactivar", "Updater"]) == 1
     err = capsys.readouterr().err

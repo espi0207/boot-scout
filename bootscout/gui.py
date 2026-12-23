@@ -189,6 +189,8 @@ class App:
             extras.append("Es la primera vez que miro este ordenador: desde la próxima te diré qué ha aparecido")
         if review:
             extras.append(f"{review} para revisar (en rojo)")
+        if result.unseen:
+            extras.append(report.unseen_text(result).rstrip("."))
         if extras:
             text += "\n" + ". ".join(extras) + "."
         self.summary.config(text=text)
@@ -345,6 +347,8 @@ class App:
     def as_text(self) -> str:
         assert self.result is not None
         lines = [report.headline(self.result), report.summary(self.result), ""]
+        if self.result.unseen:
+            lines += [report.unseen_text(self.result), ""]
         for entry in self.result.entries:
             lines.append(f"{entry.display_name()}" + (" (nuevo)" if entry.is_new else ""))
             lines += [f"    {label}: {value}" for label, value in report.details(entry)]

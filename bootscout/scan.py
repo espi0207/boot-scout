@@ -24,6 +24,7 @@ class Result:
     first_scan: bool = False
     entries: list[Entry] = field(default_factory=list)
     gone: list[dict] = field(default_factory=list)  # lo que estaba y ya no
+    unseen: list[str] = field(default_factory=list)  # lo que no se ha podido mirar por permisos
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -44,7 +45,7 @@ def current_system() -> str:
     return {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux")
 
 
-def _raw_scan(system: str) -> list[Entry]:  # pragma: no cover - usa el sistema de verdad
+def _raw_scan(system: str, unseen: list[str]) -> list[Entry]:  # pragma: no cover - usa el sistema de verdad
     if system == "Windows":
         from . import scan_windows
 
@@ -52,10 +53,10 @@ def _raw_scan(system: str) -> list[Entry]:  # pragma: no cover - usa el sistema 
     if system == "macOS":
         from . import scan_macos
 
-        return scan_macos.scan()
+        return scan_macos.scan(unseen)
     from . import scan_linux
 
-    return scan_linux.scan()
+    return scan_linux.scan(unseen)
 
 
 def classify(entries: list[Entry]) -> list[Entry]:
@@ -76,13 +77,16 @@ def classify(entries: list[Entry]) -> list[Entry]:
     return unique
 
 
-def scan(system: str | None = None, history=None, raw: list[Entry] | None = None) -> Result:
+def scan(
+    system: str | None = None, history=None, raw: list[Entry] | None = None, unseen: list[str] | None = None
+) -> Result:
     """Una pasada. Con `raw` se le pasan las entradas ya recogidas (para la demo y las
     pruebas); si no, las recoge del sistema de verdad."""
     system = system or current_system()
     started, clock = datetime.now(), time.monotonic()
-    entries = classify(raw if raw is not None else _raw_scan(system))
-    result = Result(system=system, started=started.isoformat(timespec="seconds"), entries=entries)
+    unseen = list(unseen or [])
+    entries = classify(raw if raw is not None else _raw_scan(system, unseen))
+    result = Result(system=system, started=started.isoformat(timespec="seconds"), entries=entries, unseen=unseen)
     if history is not None:
         result.gone = history.record(entries, started)
         result.first_scan = history.is_first_scan()
