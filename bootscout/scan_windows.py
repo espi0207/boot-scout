@@ -37,7 +37,7 @@ RUN_KEYS = [
     (r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run", "HKCU", "usuario", AT_LOGON, False),
     (r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run", "HKLM", "sistema", AT_LOGON, False),
 ]
-# Para saber si una entrada de Run está desactivada (lo guarda el Administrador de tareas).
+# Para saber si algo está desactivado (lo guarda el Administrador de tareas): (hive, ¿carpeta de Inicio?).
 APPROVED_KEYS = {
     ("HKCU", False): r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",
     ("HKCU", True): r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder",
@@ -80,6 +80,8 @@ def run_key_entries(source: Source) -> list[Entry]:
     for subkey, hive, scope, when, once in RUN_KEYS:
         path = f"{hive}\\{subkey}"
         approved_path = f"{hive}\\{APPROVED_KEYS[(hive, False)]}"
+        if "Wow6432Node" in subkey:
+            approved_path += "32"  # los programas de 32 bits van aparte, en «Run32»
         approved = {name.lower(): data for name, data in source.values(approved_path)}
         for name, data in source.values(path):
             command = data if isinstance(data, str) else str(data)
@@ -181,7 +183,7 @@ STARTUP_FOLDERS = [
 _STARTUP_EXT = (".lnk", ".exe", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".ps1", ".wsf", ".com", ".url")
 
 
-# Donde boot-scout deja lo que desactivas de tu carpeta de Inicio (ver apply.py).
+# Donde boot-scout dejaba, hasta la 1.1.0, lo que desactivabas de tu carpeta de Inicio (ver apply.py).
 DISABLED_DIR = "Desactivados por boot-scout"
 
 
@@ -189,14 +191,18 @@ def startup_folder_entries(source: Source) -> list[Entry]:
     entries = []
     for raw, scope, label in STARTUP_FOLDERS:
         folder = cmdline.expand(raw, source.env)
+        hive = "HKCU" if scope == "usuario" else "HKLM"
+        approved_path = f"{hive}\\{APPROVED_KEYS[(hive, True)]}"
+        disabled = {name.lower() for name, data in source.values(approved_path) if _approved_disabled(data)}
         places = [(folder, True)]
         if scope == "usuario":
-            # Lo que desactivaste con boot-scout sigue saliendo, apagado, para poder volver a activarlo.
+            # Lo que desactivó una versión anterior sigue saliendo, apagado, para poder volver a activarlo.
             places.append((ntpath.join(folder, DISABLED_DIR), False))
-        for where_now, enabled in places:
+        for where_now, in_place in places:
             for name in source.list_dir(where_now):
                 if name.lower() == "desktop.ini" or not name.lower().endswith(_STARTUP_EXT):
                     continue
+                enabled = in_place and name.lower() not in disabled
                 entries.append(_startup_entry(source, folder, where_now, name, scope, label, enabled))
     return entries
 
@@ -220,7 +226,6 @@ def _startup_entry(source: Source, folder: str, where_now: str, name: str, scope
         inline=target.inline,
         scope=scope,
         enabled=enabled,
-        # Activar y desactivar mueven el archivo entre la carpeta de Inicio y DISABLED_DIR.
         toggle={"kind": "startup-file", "file": ntpath.join(folder, name)} if scope == "usuario" else {},
         hint=""
         if scope == "usuario"
