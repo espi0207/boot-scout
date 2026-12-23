@@ -64,58 +64,107 @@ KIND_WORDS = [
 
 # Trucos de los virus para arrancar solos sin que se note. Un programa normal no los
 # necesita, así que pesan más que la firma o que estar en la lista de conocidos.
+# Cada señal es una lista de pistas. Una pista son una o dos expresiones que tienen que salir en la misma línea y en
+# ese orden. Van separadas, y no como «una.*otra», porque así una orden larguísima hecha a propósito no cuelga el
+# análisis: con «.*» se vuelve a leer entera desde cada coincidencia.
+_NETCAT = r"(?<![\w.-])(?:nc|ncat|netcat)(?:\.exe|\.openbsd|\.traditional)?(?=\s)"
+_TO_SHELL = (
+    r"\|\s*(?:sudo\s+(?:-\S{1,20}\s+){0,5})?(?:/\S{0,60}/)?(?:env\s+)?"
+    # a python, perl… solo si leen lo que les llega: «| python3 -m json.tool» es de lo más normal
+    r"(?:(?:ba|z|da|k)?sh\b|(?:python[0-9.]{0,5}|perl|ruby|php|node)(?=\s{0,9}(?:-\s{0,9})?(?:$|[\"';&|)])))"
+)
 RED_FLAGS = [
     (
-        re.compile(
-            r"\b(iwr|invoke-webrequest|irm|invoke-restmethod|wget|curl|downloadstring|downloadfile|net\.webclient|"
-            r"start-bitstransfer)\b.*https?://|bitsadmin(\.exe)?\s+/transfer|certutil(\.exe)?\s.*-urlcache",
-            re.I,
-        ),
+        [
+            (
+                r"\b(?:iwr|invoke-webrequest|irm|invoke-restmethod|wget|curl|downloadstring|downloadfile|net\.webclient|"
+                r"start-bitstransfer|urlopen|urlretrieve|file_get_contents)\b",
+                r"https?://",
+            ),
+            (r"bitsadmin(?:\.exe)?\s+/transfer",),
+            (r"certutil(?:\.exe)?\s", r"-urlcache"),
+        ],
         "Descarga algo de internet cada vez que arranca. Un programa instalado no lo necesita: así es como "
         "muchos virus traen el resto de su código.",
     ),
     (
-        # solo si lo que llega a la shell viene de internet: cloud-init hace «… | nc -U socket | sh»
-        re.compile(r"(curl|wget|https?://)[^\n]*\|\s*(ba|z|da)?sh\b|\biex\b|invoke-expression", re.I),
+        [
+            # solo si lo que llega a la shell viene de internet: cloud-init hace «… | nc -U socket | sh»
+            (r"curl|wget|https?://", _TO_SHELL),
+            (r"\b(?:(?:ba|z|da|k)?sh|eval|source)\s+(?:-c\s+)?[\"']?[$<]\(\s*(?:curl|wget)\b",),
+            (r"\biex\b|invoke-expression",),
+        ],
         "Ejecuta directamente lo que descarga o lo que lleva escrito, sin guardarlo en un archivo.",
     ),
     (
-        re.compile(r"-w(indowstyle)?\s+(h|hidden|1)\b|-(ep|exec|executionpolicy)\s+bypass", re.I),
+        [(r"-w(?:indowstyle)?\s+(?:h|hidden|1)\b|-(?:ep|exec|executionpolicy)\s+bypass",)],
         "Abre PowerShell oculta o saltándose sus protecciones (-WindowStyle Hidden, -ExecutionPolicy Bypass).",
     ),
     (
-        re.compile(
-            r"\bmshta(\.exe)?\s+[\"']?(https?:|javascript:|vbscript:)|regsvr32(\.exe)?\s.*?/i:\s*https?:|"
-            r"rundll32(\.exe)?\s+[\"']?(javascript|vbscript):",
-            re.I,
-        ),
+        [
+            (r"\bmshta(?:\.exe)?\s+[\"']?(?:https?:|javascript:|vbscript:)",),
+            (r"regsvr32(?:\.exe)?\s", r"/i:\s*https?:"),
+            (r"rundll32(?:\.exe)?\s+[\"']?(?:javascript|vbscript):",),
+        ],
         "Usa un programa de Windows (mshta, regsvr32 o rundll32) para ejecutar código de internet o escrito en "
         "la propia orden. Es un truco conocido de los virus.",
     ),
     (
-        re.compile(r"base64\s+(-d|--decode)|frombase64string", re.I),
-        "Descodifica algo escondido en Base64 para ejecutarlo.",
+        [
+            (r"base64\s+(?:-d|--decode)|frombase64string|b64decode|base64_decode",),
+            (r"\bxxd\s+(?:-\S{1,20}\s+){0,4}-r",),
+        ],
+        "Descodifica algo escondido en Base64 o en hexadecimal para ejecutarlo.",
     ),
     (
-        re.compile(r"/dev/tcp/|\b(nc|ncat|netcat)\b.*\s-[ec]\s|\bsocat\b.*exec|bash\s+-i\s*>&", re.I),
+        [
+            (r"/dev/(?:tcp|udp)/|\b(?:ba|z|da|k)?sh\s+-i\s*>&",),
+            (_NETCAT, r"\s(?:-[ec]|--(?:sh-)?exec)\s"),
+            (r"\bmkfifo\s", _NETCAT),
+            (r"\bsocat\b", r"exec"),
+            (
+                r"\bsocket\.socket\(|\buse\s+Socket\b|\bfsockopen\(|\bTCPSocket\b",
+                r"\bdup2\b|\bpty\.spawn\b|\b(?:shell_)?exec\s*\(|\bproc_open\b|/bin/(?:ba|z|da|k)?sh\b",
+            ),
+        ],
         "Abre una conexión que da el control de este equipo a otro (una «shell inversa»).",
     ),
 ]
-SCRIPT_IN_APPDATA = re.compile(r"\\appdata\\.*\.(vbs|vbe|js|jse|wsf|hta|ps1|bat|cmd)$", re.I)
+_COMPILED_FLAGS = [
+    ([tuple(re.compile(step, re.I) for step in clue) for clue in clues], reason) for clues, reason in RED_FLAGS
+]
+_SCRIPT_ENDINGS = (".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta", ".ps1", ".bat", ".cmd")
+# Partir una palabra no cambia lo que hace la orden, pero la esconde: c''url, I`EX, p^owershell
+_SPLIT_WORD = re.compile(r"''|\"\"|(?<=\w)[`^](?=\w)")
+_CONTINUED_LINE = re.compile(r"\\\r?\n")
 ANYONE_CAN_WRITE = re.compile(
     r"^[a-z]:\\users\\public\\|\\\$recycle\.bin\\|^[a-z]:\\programdata\\[^\\]+$|^[a-z]:\\perflogs\\", re.I
 )
 
 
+def _in_order(line: str, clue: tuple[re.Pattern, ...]) -> bool:
+    at = 0
+    for step in clue:
+        found = step.search(line, at)
+        if not found:
+            return False
+        at = found.end()
+    return True
+
+
 def red_flags(entry: Entry) -> list[str]:
     """Por qué la orden o el archivo tienen pinta de virus, aunque el programa sea conocido."""
-    text = f"{entry.command} {entry.inline}"
-    found = [reason for pattern, reason in RED_FLAGS if pattern.search(text)]
+    text = _CONTINUED_LINE.sub(" ", f"{entry.command} {entry.inline}")
+    lines = dict.fromkeys([*text.splitlines(), *_SPLIT_WORD.sub("", text).splitlines()])
+    found = [
+        reason for clues, reason in _COMPILED_FLAGS if any(_in_order(line, clue) for clue in clues for line in lines)
+    ]
     if entry.encoded:
         found.insert(
             0, "La orden iba escondida en Base64 (powershell -EncodedCommand): los programas normales no hacen eso."
         )
-    if entry.path and SCRIPT_IN_APPDATA.search(entry.path):
+    path = entry.path.lower()
+    if "\\appdata\\" in path and path.endswith(_SCRIPT_ENDINGS):
         found.append("Es un script guardado en AppData: los programas de verdad no arrancan así.")
     if entry.path and ANYONE_CAN_WRITE.search(entry.path):
         found.append(
